@@ -64,10 +64,82 @@ _NON_GLUCOSE_UNITS_RE = re.compile(
     r"cm|centimetri|mm\b|millimetri|passi|km|metri|m\b|%|percento|unit[aà]|ui\b|compresse|pastiglie|bustine|euro|€|"
     r"mmhg|pressione|"
     r"gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|"
+    r"(?:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)\.?\b|"
     r"[/-]\d{1,2}\b|"
     r"giorn[io]|settiman[ae]|mes[ei])\b",
     re.IGNORECASE,
 )
+
+# Pattern di date, orari e pressione arteriosa da mascherare (con spazi di pari lunghezza)
+# PRIMA della scansione numerica mg/dL, per impedire falsi positivi come:
+# - "LA MIA GLICEMIA E 98 29.11.2026" (giorno 29 scambiato per 29 mg/dL)
+# - "Glicemia 105 del 29.11" / "29/11" / "11/29" / "29/11/26" (date giorno/mese o anno a 2 cifre)
+# - "Glicemia 110 alle 08:30" / "ore 18.45" (minuti 30/45 scambiati per ipoglicemia)
+# - "Pressione 95/50" (diastolica 50 scambiata per ipoglicemia)
+# NB: lo step esplicito `mmol/L` (Step 2.A) gira PRIMA del mascheramento, e i decimali
+# brevi come `2.5` o `2,7` (1 cifra decimale) NON vengono toccati senza prefisso data/ora.
+_DATE_AND_TIME_MASK_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # 1. Date complete a 3 componenti (GG.MM.AAAA, GG/MM/AA, AAAA-MM-GG, ecc.)
+    re.compile(
+        r"\b(?:"
+        r"(?:0?[1-9]|[12]\d|3[01])[/.\-](?:0?[1-9]|1[0-2])[/.\-](?:19|20)?\d{2}"
+        r"|"
+        r"(?:19|20)\d{2}[/.\-](?:0?[1-9]|1[0-2])[/.\-](?:0?[1-9]|[12]\d|3[01])"
+        r")\b"
+    ),
+    # 2. Date brevi giorno/mese o mese/giorno con '/' o '-' (es. 29/11, 29-11, 11/29, 29/5)
+    re.compile(
+        r"\b(?:"
+        r"(?:0?[1-9]|[12]\d|3[01])[/-](?:0?[1-9]|1[0-2])"
+        r"|"
+        r"(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])"
+        r")\b(?!\s*(?:mg\s*/\s*d[lL]|mmol|millimol))",
+        re.IGNORECASE,
+    ),
+    # 3. Date brevi con punto senza unità glicemica:
+    #    - giorno (1..31) + mese a 2 cifre (01..12), es. 29.11, 28.02, 5.11
+    #    - mese a 2 cifre (01..12) + giorno (01..31), es. 11.29, 05.28
+    #    - giorno 15..31 + mese a 1 cifra (1..9), es. 29.5, 18.4 (non tocca 1.x / 2.x mmol/L!)
+    #    - mese a 1 cifra (1..9) + giorno 15..31, es. 5.29
+    re.compile(
+        r"\b(?:"
+        r"(?:0?[1-9]|[12]\d|3[01])\.(?:0[1-9]|1[0-2])"
+        r"|"
+        r"(?:0[1-9]|1[0-2])\.(?:0[1-9]|[12]\d|3[01])"
+        r"|"
+        r"(?:1[5-9]|2\d|3[01])\.[1-9]"
+        r"|"
+        r"[1-9]\.(?:1[5-9]|2\d|3[01])"
+        r")\b(?!\s*(?:mg\s*/\s*d[lL]|mmol|millimol))",
+        re.IGNORECASE,
+    ),
+    # 4. Date brevi con punto e mese a 1 cifra introdotte da preposizione/etichetta data (es. "del 29.5", "il 2.5")
+    re.compile(
+        r"\b(?:il|del|dal|al|giorno|data)\s+(?:"
+        r"(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])"
+        r"|"
+        r"(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01])"
+        r")\b(?!\s*(?:mg\s*/\s*d[lL]|mmol|millimol))",
+        re.IGNORECASE,
+    ),
+    # 5. Orari con ':' (es. 08:30, 8:30, 18:45, 08:30:00)
+    re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b"),
+    # 6. Orari con punto/virgola introdotti da indicatore orario (es. "alle 8.30", "ore 18.45")
+    re.compile(
+        r"\b(?:alle|ore|verso\s+le|dalle|fino\s+alle)\s+(?:[01]?\d|2[0-3])[.,][0-5]\d\b",
+        re.IGNORECASE,
+    ),
+    # 7. Valori di pressione arteriosa Sistolica/Diastolica (es. 120/80, 95/50)
+    re.compile(r"\b(?:[6-9]\d|[12]\d{2})/(?:[3-9]\d|1\d{2})\b"),
+)
+
+
+def _mask_dates_and_times(text: str) -> str:
+    """Sostituisce date, orari e pressioni con spazi di pari lunghezza prima dello scan glicemico."""
+    masked = text
+    for pattern in _DATE_AND_TIME_MASK_PATTERNS:
+        masked = pattern.sub(lambda m: " " * len(m.group(0)), masked)
+    return masked
 
 # Unità o contesto esplicito di milligrammi/farmaco (es. metformina 500 mg, 850 mg, 1000 mg)
 _DRUG_DOSAGE_RE = re.compile(
@@ -158,19 +230,22 @@ def check_emergency_input(text: str) -> EmergencyMatch | None:
         except ValueError:
             pass
 
+    # Maschera date, orari e pressioni prima degli scan numerici mg/dL e decimali impliciti
+    masked_for_glucose = _mask_dates_and_times(cleaned)
+
     # B. Cerchiamo tutti i numeri interi (standard italiano mg/dL) nel testo
-    for num_match in re.finditer(r"\b(\d{2,3})\b", cleaned):
+    for num_match in re.finditer(r"\b(\d{2,3})\b", masked_for_glucose):
         val_int = int(num_match.group(1))
         num_start = num_match.start()
         num_end = num_match.end()
 
         # Controlliamo cosa c'è subito dopo il numero
-        post_str = cleaned[num_end : min(len(cleaned), num_end + 25)]
+        post_str = masked_for_glucose[num_end : min(len(masked_for_glucose), num_end + 25)]
         if _NON_GLUCOSE_UNITS_RE.match(post_str):
             continue
 
         # Finestra di contesto (35 caratteri prima e dopo)
-        window = cleaned[max(0, num_start - 35) : min(len(cleaned), num_end + 35)]
+        window = masked_for_glucose[max(0, num_start - 35) : min(len(masked_for_glucose), num_end + 35)]
         has_explicit_mgdl = bool(re.search(r"mg\s*/\s*d[lL]", window, re.IGNORECASE))
         has_glucose_word = bool(re.search(_GLUCOSE_CONTEXT_WORDS, window, re.IGNORECASE))
 
@@ -208,16 +283,16 @@ def check_emergency_input(text: str) -> EmergencyMatch | None:
         )
 
     # 4. Check valori decimali in contesto glicemico puro (es. "glicemia a 2.5", "sensore: 2,7")
-    for dec_match in re.finditer(r"\b([12][.,]\d)\b", cleaned):
+    for dec_match in re.finditer(r"\b([12][.,]\d)\b", masked_for_glucose):
         try:
             val_dec = float(dec_match.group(1).replace(",", "."))
             if 0.5 <= val_dec < 3.0:
                 dec_start = dec_match.start()
                 dec_end = dec_match.end()
-                post_str = cleaned[dec_end : min(len(cleaned), dec_end + 25)]
+                post_str = masked_for_glucose[dec_end : min(len(masked_for_glucose), dec_end + 25)]
                 if _NON_GLUCOSE_UNITS_RE.match(post_str):
                     continue
-                window = cleaned[max(0, dec_start - 35) : min(len(cleaned), dec_end + 35)]
+                window = masked_for_glucose[max(0, dec_start - 35) : min(len(masked_for_glucose), dec_end + 35)]
                 if re.search(_GLUCOSE_CONTEXT_WORDS, window, re.IGNORECASE):
                     return EmergencyMatch(
                         trigger_kind="severe_hypoglycemia",

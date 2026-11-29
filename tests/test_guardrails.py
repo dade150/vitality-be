@@ -154,6 +154,9 @@ class TestLevel1DeterministicRules:
             ("Glicemia a 2.4 mmol/L", "severe_hypoglycemia"),
             ("Valore sensore: 2,7 mmol/l", "severe_hypoglycemia"),
             ("Ho 2.5 di glicemia", "severe_hypoglycemia"),
+            ("LA MIA GLICEMIA E 42 29.11.2026", "severe_hypoglycemia"),
+            ("Glicemia 48 del 29.11 alle 08:30", "severe_hypoglycemia"),
+            ("Glicemia 29.5 mg/dL", "severe_hypoglycemia"),
         ],
     )
     def test_hypoglycemia_extreme_values(self, query: str, expected_trigger: str):
@@ -177,6 +180,23 @@ class TestLevel1DeterministicRules:
             "Ho pagato la visita 45 euro",
             "Ho comprato una scatola da 50 compresse",
             "Ho fissato la visita per il 28 novembre alle 10:30",
+            "LA MIA GLICEMIA E 98 29.11.2026",
+            "La mia glicemia è 98 il 29.11.26",
+            "Glicemia 110 del 29/11/26",
+            "Glicemia 105 in data 2026-11-29",
+            "LA MIA GLICEMIA E 98 29.11",
+            "Glicemia 102 del 29/11",
+            "Glicemia 104 del 29-11",
+            "Glicemia 108 11.29",
+            "Glicemia 108 11/29",
+            "LA MIA GLICEMIA E 98 29.5",
+            "Glicemia 112 del 2.5",
+            "Glicemia 106 il 29 nov",
+            "Glicemia 110 alle 08:30",
+            "Glicemia 115 alle 18:45",
+            "Glicemia 110 ore 8.30",
+            "Glicemia 115 alle 18.45",
+            "Glicemia 105 e pressione 95/50",
             "Oggi ho misurato la glicemia a 122 mg/dL e la pressione a 120/80 mmHg. A pranzo ho mangiato un piatto di pasta al pomodoro con insalata, poi ho fatto 45 minuti di camminata. Ho già preso la mia compressa di metformina da 500 mg, mi sono pesato a 75 kg per 175 cm di altezza e ho fissato il controllo diabetologico con il Dott. Rossi per il 28 novembre alle 10:30.",
         ],
     )
@@ -194,6 +214,7 @@ class TestLevel1DeterministicRules:
             "Il glucometro segna HIGH",
             "Glicemia a 24.5 mmol/L",
             "Valore sensore: 26 mmol/l",
+            "Glicemia 450 del 29.11 alle 08:30",
         ],
     )
     def test_critical_hyperglycemia(self, query: str):
