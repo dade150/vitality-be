@@ -18,6 +18,26 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from vitality_be.core.clinical_bounds import (
+    ACTIVITY_DURATION_MAX,
+    ACTIVITY_DURATION_MIN,
+    ACTIVITY_STEPS_MAX,
+    ACTIVITY_STEPS_MIN,
+    BP_DIA_MAX,
+    BP_DIA_MIN,
+    BP_SYS_MAX,
+    BP_SYS_MIN,
+    HEIGHT_CM_MAX,
+    HEIGHT_CM_MIN,
+    MEAL_CALORIES_MAX,
+    MEAL_CALORIES_MIN,
+    MEAL_CARBS_MAX,
+    MEAL_CARBS_MIN,
+    METRIC_NUMERIC_BOUNDS,
+    WEIGHT_KG_MAX,
+    WEIGHT_KG_MIN,
+)
+
 # ---------------------------------------------------------------------------
 # 1. Tipi ENUM canonici di Supabase (`public`)
 # ---------------------------------------------------------------------------
@@ -121,17 +141,8 @@ DEFAULT_METRIC_UNITS: dict[str, str] = {
     "Trigliceridi": "mg/dL",
 }
 
-# Range di plausibilità fisiologica/clinica per prevenire errori grossolani o refusi
-_METRIC_NUMERIC_BOUNDS: dict[str, tuple[float, float]] = {
-    "GLICEMIA": (20.0, 900.0),
-    "HbA1c": (3.0, 22.0),
-    "eGFR": (1.0, 200.0),
-    "UACR": (0.1, 10000.0),
-    "Colesterolo Totale": (40.0, 600.0),
-    "HDL": (10.0, 150.0),
-    "LDL": (10.0, 450.0),
-    "Trigliceridi": (20.0, 3000.0),
-}
+# Range di plausibilità fisiologica/clinica (unica fonte di verità in core/clinical_bounds.py)
+_METRIC_NUMERIC_BOUNDS: dict[str, tuple[float, float]] = METRIC_NUMERIC_BOUNDS
 
 
 def canonicalize_metric_type(v: Any) -> Any:
@@ -188,8 +199,11 @@ def normalize_and_validate_metric_value(metric_type: MetricEnum, raw_value: str 
         if not m:
             raise ValueError("La pressione deve essere nel formato Sistolica/Diastolica (es. '130/80').")
         sbp, dbp = int(m.group(1)), int(m.group(2))
-        if not (50 <= sbp <= 280 and 30 <= dbp <= 180 and sbp > dbp):
-            raise ValueError("Valori di pressione arteriosa fuori range fisiologico.")
+        if not (BP_SYS_MIN <= sbp <= BP_SYS_MAX and BP_DIA_MIN <= dbp <= BP_DIA_MAX and sbp > dbp):
+            raise ValueError(
+                f"Valori di pressione arteriosa fuori range fisiologico "
+                f"(sistolica {BP_SYS_MIN}-{BP_SYS_MAX}, diastolica {BP_DIA_MIN}-{BP_DIA_MAX}, sistolica > diastolica)."
+            )
         return f"{sbp}/{dbp}"
 
     num_match = _NUM_RE.fullmatch(cleaned_no_unit.replace(",", "."))
@@ -238,8 +252,8 @@ class MealProposal(BaseModel):
 
     meal_type: CanonicalMealType
     description: str = Field(min_length=1, max_length=500)
-    carbs_grams: int | None = Field(default=None, ge=0, le=600)
-    calories: int | None = Field(default=None, ge=0, le=5000)
+    carbs_grams: int | None = Field(default=None, ge=MEAL_CARBS_MIN, le=MEAL_CARBS_MAX)
+    calories: int | None = Field(default=None, ge=MEAL_CALORIES_MIN, le=MEAL_CALORIES_MAX)
     is_estimated: bool = True
     meal_at: str  # ISO-8601 timestamptz
 
@@ -250,9 +264,9 @@ class PhysicalActivityProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     activity_type: CanonicalActivityType
-    duration_minutes: int | None = Field(default=None, ge=1, le=720)
+    duration_minutes: int | None = Field(default=None, ge=ACTIVITY_DURATION_MIN, le=ACTIVITY_DURATION_MAX)
     intensity: CanonicalIntensityType = "MODERATA"
-    steps: int | None = Field(default=None, ge=1, le=100000)
+    steps: int | None = Field(default=None, ge=ACTIVITY_STEPS_MIN, le=ACTIVITY_STEPS_MAX)
     notes: str | None = Field(default=None, max_length=500)
     activity_at: str  # ISO-8601 timestamptz
 
@@ -298,8 +312,8 @@ class ProfileUpdateProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    peso: float | None = Field(default=None, ge=20.0, le=350.0)
-    altezza: int | None = Field(default=None, ge=100, le=250)
+    peso: float | None = Field(default=None, ge=WEIGHT_KG_MIN, le=WEIGHT_KG_MAX)
+    altezza: int | None = Field(default=None, ge=HEIGHT_CM_MIN, le=HEIGHT_CM_MAX)
 
     @model_validator(mode="after")
     def _check_at_least_one(self) -> "ProfileUpdateProposal":

@@ -2,6 +2,13 @@ from enum import Enum
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
+from vitality_be.core.clinical_bounds import (
+    MEAL_CALORIES_MAX,
+    MEAL_CALORIES_MIN,
+    MEAL_CARBS_MAX,
+    MEAL_CARBS_MIN,
+)
+
 
 class MealTypeEnum(str, Enum):
     COLAZIONE = "COLAZIONE"
@@ -63,8 +70,8 @@ class RecognizedFoodItem(BaseModel):
 
 
 class MealEstimateResponse(BaseModel):
-    total_calories: int = Field(..., ge=0, le=10000, description="Calorie complessive arrotondate")
-    total_carbs_grams: int = Field(..., ge=0, le=2000, description="Carboidrati complessivi arrotondati in grammi")
+    total_calories: int = Field(..., ge=MEAL_CALORIES_MIN, le=MEAL_CALORIES_MAX, description="Calorie complessive arrotondate")
+    total_carbs_grams: int = Field(..., ge=MEAL_CARBS_MIN, le=MEAL_CARBS_MAX, description="Carboidrati complessivi arrotondati in grammi")
     confidence: Literal["HIGH", "MEDIUM", "LOW"] = Field(..., description="Livello di confidenza della stima")
     items: list[RecognizedFoodItem] = Field(default_factory=list)
     notes: Optional[str] = Field(None, description="Eventuale nota educativa per la gestione glicemica")

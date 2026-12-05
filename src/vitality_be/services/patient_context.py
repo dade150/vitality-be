@@ -36,6 +36,14 @@ from typing import Any
 from loguru import logger
 from supabase import Client
 
+from vitality_be.core.clinical_bounds import (
+    GLUCOSE_MAX,
+    GLUCOSE_MIN,
+    HEIGHT_CM_MAX,
+    HEIGHT_CM_MIN,
+    WEIGHT_KG_MAX,
+    WEIGHT_KG_MIN,
+)
 from vitality_be.services.retriever import RetrievedChunk, format_rag_context
 
 TOKEN_PATIENT_NAME = "[NOME_PAZIENTE]"
@@ -170,30 +178,19 @@ def calculate_age_years(birth_value: str | date | None, *, today: date | None = 
     return age
 
 
-def calculate_bmi(weight_kg: float | int | str | None, height_cm: float | int | str | None) -> tuple[float, str] | None:
-    """Calcola l'IMC (BMI) e restituisce `(valore, categoria_clinica)`."""
+def calculate_bmi(weight_kg: float | int | str | None, height_cm: float | int | str | None) -> float | None:
+    """Calcola l'IMC (BMI) numerico in kg/m² senza appellativi stigmatizzanti."""
     try:
         w = float(weight_kg)  # type: ignore[arg-type]
         h_cm = float(height_cm)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
 
-    if not (20.0 <= w <= 350.0 and 100.0 <= h_cm <= 250.0):
+    if not (WEIGHT_KG_MIN <= w <= WEIGHT_KG_MAX and HEIGHT_CM_MIN <= h_cm <= HEIGHT_CM_MAX):
         return None
 
     h_m = h_cm / 100.0
-    bmi = round(w / (h_m * h_m), 1)
-    if bmi < 18.5:
-        cat = "sottopeso"
-    elif bmi < 25.0:
-        cat = "normopeso"
-    elif bmi < 30.0:
-        cat = "sovrappeso"
-    elif bmi < 35.0:
-        cat = "obesità di grado I"
-    else:
-        cat = "obesità di grado II-III"
-    return bmi, cat
+    return round(w / (h_m * h_m), 1)
 
 
 def _parse_datetime(val: Any) -> datetime | None:
@@ -682,10 +679,9 @@ def _format_profile_section(
         peso = prof.get("peso")
         altezza = prof.get("altezza")
         if peso is not None and altezza is not None:
-            bmi_info = calculate_bmi(peso, altezza)
-            if bmi_info is not None:
-                bmi_val, bmi_cat = bmi_info
-                parts.append(f"Antropometria: peso {peso} kg, altezza {altezza} cm (IMC {bmi_val} kg/m² - {bmi_cat})")
+            bmi_val = calculate_bmi(peso, altezza)
+            if bmi_val is not None:
+                parts.append(f"Antropometria: peso {peso} kg, altezza {altezza} cm (IMC {bmi_val} kg/m²)")
             else:
                 parts.append(f"Antropometria: peso {peso} kg, altezza {altezza} cm")
 
@@ -735,7 +731,7 @@ def _format_diabetes_data_sections(
     # 1. Diario glicemico SMBG (ultime 20 misurazioni negli ultimi 7 giorni) + Statistiche pre-calcolate
     if glucose_readings:
         recent_g = glucose_readings[:20]
-        numeric_vals = [v for _, _, v in recent_g if v is not None and 20.0 <= v <= 600.0]
+        numeric_vals = [v for _, _, v in recent_g if v is not None and GLUCOSE_MIN <= v <= GLUCOSE_MAX]
         lines: list[str] = []
         if numeric_vals:
             avg_g = round(sum(numeric_vals) / len(numeric_vals))

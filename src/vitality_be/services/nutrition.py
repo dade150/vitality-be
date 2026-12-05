@@ -17,6 +17,12 @@ from typing import Any
 from loguru import logger
 from supabase import Client
 
+from vitality_be.core.clinical_bounds import (
+    MEAL_CALORIES_MAX,
+    MEAL_CALORIES_MIN,
+    MEAL_CARBS_MAX,
+    MEAL_CARBS_MIN,
+)
 from vitality_be.llm.base import ChatMessage, LLMError, LLMProvider, LLMUnavailable
 from vitality_be.schemas.nutrition import (
     LLMExtractedIngredient,
@@ -414,9 +420,9 @@ async def estimate_meal_nutrition(
         else:
             note = None
 
-    # Calcolo totali complessivi (coerente con vincolo CHECK DB carbs_grams <= 1000)
-    total_kcal = min(10000, max(0, sum(it.calories for it in recognized_items)))
-    total_carbs = min(1000, max(0, round(sum(it.carbs_grams for it in recognized_items))))
+    # Calcolo totali complessivi (coerente con vincoli DB/BE/FE)
+    total_kcal = min(MEAL_CALORIES_MAX, max(MEAL_CALORIES_MIN, sum(it.calories for it in recognized_items)))
+    total_carbs = min(MEAL_CARBS_MAX, max(MEAL_CARBS_MIN, round(sum(it.carbs_grams for it in recognized_items))))
 
     return MealEstimateResponse(
         total_calories=total_kcal,

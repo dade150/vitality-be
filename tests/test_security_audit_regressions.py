@@ -226,6 +226,7 @@ def test_export_uses_file_path_column_on_patient_reports():
     assert "source_path" not in selected_cols["patient_reports"]
     assert "location" in selected_cols["appointments"]
     assert "level" not in selected_cols["app_logs"]
+    assert "input_mode" in selected_cols["chat_message"]
 
 
 def test_nutrition_blocks_jailbreak_and_sanitizes_prescriptive_note():

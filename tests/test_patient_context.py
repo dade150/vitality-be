@@ -79,9 +79,16 @@ def test_calculate_age_and_bmi():
     assert calculate_age_years("1960-05-20", today=date(2026, 5, 20)) == 66
     assert calculate_age_years("invalid-date") is None
 
-    bmi_res = calculate_bmi(82, 172)
-    assert bmi_res == (27.7, "sovrappeso")
+    # Restituisce solo il BMI numerico (nessun appellativo stigmatizzante)
+    assert calculate_bmi(82, 172) == 27.7
+    assert calculate_bmi(120, 170) == 41.5
+    assert calculate_bmi(20, 50) == 80.0
+    assert calculate_bmi(300, 250) == 48.0
     assert calculate_bmi(-5, 170) is None
+    assert calculate_bmi(19.9, 170) is None
+    assert calculate_bmi(300.1, 170) is None
+    assert calculate_bmi(70, 49) is None
+    assert calculate_bmi(70, 251) is None
 
 
 def test_scrub_free_text_and_rehydrate_reply():
@@ -238,9 +245,11 @@ async def test_fetch_patient_context_full_and_zero_pii_leak():
     assert "Dott. Marco Ferri" not in xml
     assert "giulia@test.it" not in xml
 
-    # Presenza dei dati clinici generalizzati e dei token reversibili
+    # Presenza dei dati clinici generalizzati e dei token reversibili (senza etichette BMI stigmatizzanti)
     assert "Età: 62 anni" in xml
-    assert "IMC 27.2 kg/m² - sovrappeso" in xml
+    assert "IMC 27.2 kg/m²)" in xml
+    for stigmatizing in ("sovrappeso", "obesità", "sottopeso", "normopeso"):
+        assert stigmatizing not in xml.lower()
     assert TOKEN_PATIENT_NAME in xml
     assert TOKEN_PATIENT_SURNAME in xml
     assert TOKEN_DOCTOR_FIRST_NAME in xml
@@ -263,7 +272,8 @@ async def test_fetch_patient_context_graceful_partial_degradation():
     )
     res = await fetch_patient_context(db)
     assert "<contesto_paziente>" in res.context_xml
-    assert "IMC 22.9 kg/m² - normopeso" in res.context_xml
+    assert "IMC 22.9 kg/m²)" in res.context_xml
+    assert "normopeso" not in res.context_xml.lower()
     assert res.sections_count == 1
 
 

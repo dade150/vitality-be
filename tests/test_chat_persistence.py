@@ -140,6 +140,7 @@ class MockChatDb:
     def __init__(self):
         self.next_id = 1
         self.tables = {
+            "user": [{"id": "user-1", "ai_health_consent": True}],
             "chat_session": [],
             "chat_message": [],
         }
@@ -187,12 +188,13 @@ async def test_chat_history_service_crud():
     assert s_id == 1
     assert "Domanda" in session["title"]
 
-    # 2. Salvataggio coppia turni (con PII da oscurare)
+    # 2. Salvataggio coppia turni (con PII da oscurare e flag input_mode='voice')
     u_id, a_id = await save_chat_turn(
         db,
         session_id=s_id,
         user_content="La mia email è test@email.com, posso mangiare la pizza?",
         assistant_content="Ciao Mario, puoi mangiarla con moderazione.",
+        input_mode="voice",
         attachment_meta=None,
         rag_chunks=[{"source_name": "ADA 2026"}],
         tokens_used=120,
@@ -204,6 +206,8 @@ async def test_chat_history_service_crud():
     stored_msgs = db.tables["chat_message"]
     assert len(stored_msgs) == 2
     assert "[EMAIL_RIMOSSA]" in stored_msgs[0]["content"]
+    assert stored_msgs[0]["input_mode"] == "voice"
+    assert stored_msgs[1]["input_mode"] is None
     assert stored_msgs[1]["tokens_used"] == 120
 
     # 3. Caricamento messaggi per LLM
@@ -221,6 +225,8 @@ async def test_chat_history_service_crud():
     s_detail, msgs = await get_session_with_messages(db, s_id)
     assert s_detail["id"] == s_id
     assert len(msgs) == 2
+    assert msgs[0]["input_mode"] == "voice"
+    assert msgs[1]["input_mode"] is None
 
     # 6. Aggiornamento titolo
     updated = await update_session_title(db, s_id, "Nuovo Titolo Chat")
@@ -270,14 +276,23 @@ async def test_api_chat_flow_and_multimodal_attachment(make_client, auth):
     assert data["attachment_info"]["has_attachment"] is True
     assert data["attachment_info"]["kind"] == "meal_photo"
 
-    # 2. Secondo turno sulla stessa sessione
+    # 2. Secondo turno sulla stessa sessione inviato tramite VOCE
     payload_2 = {
         "session_id": 1,
         "message": "Quanti carboidrati conteneva?",
+        "input_mode": "voice",
     }
     r2 = await c.post("/api/chat", json=payload_2, headers=auth)
     assert r2.status_code == 200
     assert r2.json()["session_id"] == 1
+
+    # 2b. Valore non valido per input_mode -> 422
+    r_bad_mode = await c.post(
+        "/api/chat",
+        json={"session_id": 1, "message": "Ciao", "input_mode": "audio"},
+        headers=auth,
+    )
+    assert r_bad_mode.status_code == 422
 
     # 3. GET /api/chat/sessions
     r_list = await c.get("/api/chat/sessions", headers=auth)
@@ -291,9 +306,14 @@ async def test_api_chat_flow_and_multimodal_attachment(make_client, auth):
     assert r_detail.status_code == 200
     detail = r_detail.json()
     assert len(detail["messages"]) == 4  # 2 turni x 2 messaggi (user + assistant)
-    # Il primo messaggio utente ha l'attachment_info
+    # Il primo messaggio utente ha l'attachment_info ed è default 'text'
     assert detail["messages"][0]["attachment_info"] is not None
     assert detail["messages"][0]["attachment_info"]["kind"] == "meal_photo"
+    assert detail["messages"][0]["input_mode"] == "text"
+    assert detail["messages"][1]["input_mode"] is None
+    # Il secondo messaggio utente arriva da voce
+    assert detail["messages"][2]["input_mode"] == "voice"
+    assert detail["messages"][3]["input_mode"] is None
 
     # 5. PATCH /api/chat/sessions/1 (rinomina)
     r_patch = await c.patch("/api/chat/sessions/1", json={"title": "Pranzo carboidrati"}, headers=auth)

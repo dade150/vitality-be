@@ -182,36 +182,35 @@ class PdfReportBuilder:
         page = self.current_page
         full_name = self.patient_info.get("full_name") or "Paziente"
         age = self.patient_info.get("age")
-        age_str = f"{age} anni" if age is not None else "Età n.d."
+        age_str = f"{age} anni" if age is not None else "n.d."
         sesso = _safe_str(profile.get("sesso") or self.patient_info.get("sesso"))
         sesso_str = f" · Sesso: {sesso}" if sesso else ""
 
         # Colonna Sinistra: Anagrafica e Antropometria
         page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 16), full_name, fontsize=17, fontname="hebo", color=COLOR_TEXT_MAIN)
-        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 30), f"Età: {age_str}{sesso_str}", fontsize=10.5, fontname="helv", color=COLOR_TEXT_MUTED)
+        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 35), f"Età: {age_str}{sesso_str}", fontsize=10.5, fontname="helv", color=COLOR_TEXT_MUTED)
 
         peso = profile.get("peso")
         altezza = profile.get("altezza")
-        bmi_info = calculate_bmi(peso, altezza) if (peso and altezza) else None
-        if bmi_info:
-            bmi_val, bmi_cat = bmi_info
-            antropo_str = f"Antropometria: Peso {peso} kg · Altezza {altezza} cm · BMI {bmi_val} kg/m² ({bmi_cat})"
+        bmi_val = calculate_bmi(peso, altezza) if (peso and altezza) else None
+        if bmi_val is not None:
+            antropo_str = f"Antropometria: Peso {peso} kg · Altezza {altezza} cm · BMI {bmi_val} kg/m²"
         elif peso:
             antropo_str = f"Antropometria: Peso {peso} kg"
         else:
             antropo_str = ""
 
         if antropo_str:
-            page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 43), antropo_str, fontsize=9.5, fontname="helv", color=COLOR_TEXT_MAIN)
+            page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 50), antropo_str, fontsize=9.5, fontname="helv", color=COLOR_TEXT_MAIN)
 
         # Colonna Destra: Periodo validità
         date_start_str = self.period_start.strftime("%d/%m/%Y")
         date_end_str = self.period_end.strftime("%d/%m/%Y")
         right_x = 345.0
         page.insert_text(fitz.Point(right_x, self.y + 14), "Periodo validità dati:", fontsize=10, fontname="hebo", color=COLOR_PRIMARY)
-        page.insert_text(fitz.Point(right_x, self.y + 28), f"Dal {date_start_str} al {date_end_str}", fontsize=10.5, fontname="hebo", color=COLOR_TEXT_MAIN)
+        page.insert_text(fitz.Point(right_x, self.y + 30), f"Dal {date_start_str} al {date_end_str}", fontsize=10.5, fontname="hebo", color=COLOR_TEXT_MAIN)
 
-        self.y += 50.0
+        self.y += 58.0
 
         # Separatore o Fascetta Terapia Attiva
         if therapies:
@@ -276,7 +275,45 @@ class PdfReportBuilder:
         parsed_readings.sort(key=lambda t: t[0])
         all_vals = [t[1] for t in parsed_readings]
 
-        self.ensure_space(185.0)
+        # Separa episodi fuori target: iperglicemici (> 180 mg/dL) e ipoglicemici (< 70 mg/dL)
+        hyper_readings = sorted(
+            [(dt, val) for dt, val in parsed_readings if val > 180.0],
+            key=lambda t: t[0],
+            reverse=True,
+        )
+        hypo_readings = sorted(
+            [(dt, val) for dt, val in parsed_readings if val < 70.0],
+            key=lambda t: t[0],
+            reverse=True,
+        )
+
+        # Calcola in anticipo l'altezza esatta della colonna NOTE per garantire zero sovrapposizioni
+        max_notes_per_group = 10
+        line_h = 12.0
+        subheader_h = 13.0
+        block_gap = 8.0
+        chart_h = 130.0
+        chart_top_offset = 34.0
+        notes_top_offset = 32.0
+        chart_total_h = chart_top_offset + chart_h + 24.0
+
+        if not hyper_readings and not hypo_readings:
+            notes_rel_h = notes_top_offset + 2 * line_h
+        else:
+            notes_rel_h = notes_top_offset
+            if hyper_readings:
+                notes_rel_h += subheader_h + min(len(hyper_readings), max_notes_per_group) * line_h
+                if len(hyper_readings) > max_notes_per_group:
+                    notes_rel_h += line_h
+            if hyper_readings and hypo_readings:
+                notes_rel_h += block_gap
+            if hypo_readings:
+                notes_rel_h += subheader_h + min(len(hypo_readings), max_notes_per_group) * line_h
+                if len(hypo_readings) > max_notes_per_group:
+                    notes_rel_h += line_h
+
+        section_needed_h = max(chart_total_h, notes_rel_h + 12.0)
+        self.ensure_space(section_needed_h)
         page = self.current_page
         start_y = self.y
 
@@ -285,8 +322,7 @@ class PdfReportBuilder:
         chart_w = 260.0
         chart_right = chart_left + chart_w  # 318.0
         notes_x = 345.0  # 27 pt di distacco da chart_right per evitare collisioni
-        chart_h = 130.0
-        chart_top = start_y + 22.0
+        chart_top = start_y + chart_top_offset
         chart_bottom = chart_top + chart_h
 
         # Titoli sezioni
@@ -313,19 +349,21 @@ class PdfReportBuilder:
                 if 0 <= w_idx < num_buckets:
                     bucket_vals[w_idx].append(val)
 
-        # Note solo per valori alti (> 180 mg/dL): eliminata la soglia minima ipoglicemica come richiesto
-        hyper_readings = [(dt, val) for dt, val in parsed_readings if val > 180.0]
-
-        # Statistiche sintetiche
+        # Statistiche sintetiche (adattate per restare sempre a sinistra di notes_x)
         avg_val = round(sum(all_vals) / len(all_vals)) if all_vals else 0
         hyper_cnt = len(hyper_readings)
+        hypo_cnt = len(hypo_readings)
 
-        kpi_str = f"Media: {avg_val} mg/dL  ·  Rilevazioni: {len(all_vals)}  ·  Sopra target (>180): {hyper_cnt}"
-        page.insert_text(fitz.Point(MARGIN_LEFT, chart_top - 4), kpi_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
+        kpi_max_w = notes_x - MARGIN_LEFT - 10.0
+        kpi_str = f"Media: {avg_val} mg/dL · Rilev.: {len(all_vals)} · >180: {hyper_cnt} · <70: {hypo_cnt}"
+        kpi_font_size = 7.8
+        if fitz.get_text_length(kpi_str, fontname="helv", fontsize=kpi_font_size) > kpi_max_w:
+            kpi_font_size = 7.0
+        page.insert_text(fitz.Point(MARGIN_LEFT, chart_top - 6), kpi_str, fontsize=kpi_font_size, fontname="helv", color=COLOR_TEXT_MUTED)
 
-        # Assi del grafico
-        min_y_val = 50.0
-        max_y_val = max(220.0, max(all_vals) + 20) if all_vals else 220.0
+        # Assi del grafico (scala Y adattiva anche per ipoglicemie severe < 50 mg/dL)
+        min_y_val = min(50.0, max(20.0, math.floor((min(all_vals) - 10.0) / 10.0) * 10.0))
+        max_y_val = max(220.0, max(all_vals) + 20.0)
 
         def to_y(v: float) -> float:
             ratio = (v - min_y_val) / (max_y_val - min_y_val)
@@ -337,14 +375,19 @@ class PdfReportBuilder:
         # Asse X
         shape.draw_line(fitz.Point(chart_left, chart_bottom), fitz.Point(chart_right, chart_bottom))
 
-        # Linea guida SOLO soglia alta 180 tratteggiata (eliminata soglia minima come da richiesta)
+        # Linee guida tratteggiate target glicemico (70 e 180 mg/dL)
         y180 = to_y(180.0)
+        y70 = to_y(70.0)
         shape.draw_line(fitz.Point(chart_left, y180), fitz.Point(chart_right, y180))
+        if chart_top < y70 < chart_bottom - 2.0:
+            shape.draw_line(fitz.Point(chart_left, y70), fitz.Point(chart_right, y70))
         shape.finish(color=COLOR_BORDER, width=0.6, dashes="[2 2] 0")
         shape.commit()
 
-        # Etichetta asse Y
+        # Etichette asse Y (con controllo anti-sovrapposizione verticale tra "180" e "70")
         page.insert_text(fitz.Point(MARGIN_LEFT, y180 + 3), "180", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+        if (y70 - y180) >= 11.0 and (chart_bottom - y70) >= 4.0:
+            page.insert_text(fitz.Point(MARGIN_LEFT + 3, y70 + 3), "70", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
 
         # Curva media rilevazioni
         pts_avg: list[fitz.Point] = []
@@ -362,7 +405,7 @@ class PdfReportBuilder:
             s_avg = page.new_shape()
             for idx in range(len(pts_avg) - 1):
                 s_avg.draw_line(pts_avg[idx], pts_avg[idx + 1])
-            s_avg.finish(color=COLOR_TEXT_MAIN, width=2.0)
+            s_avg.finish(color=COLOR_TEXT_MAIN, width=2.0, closePath=False)
             s_avg.commit()
 
         # Disegna pallini
@@ -374,45 +417,95 @@ class PdfReportBuilder:
 
         # Legenda grafico sotto asse X
         page.insert_text(fitz.Point(chart_left, chart_bottom + 12), "• Linea nera: Media rilevazioni", fontsize=7.5, fontname="hebo", color=COLOR_TEXT_MAIN)
-        page.insert_text(fitz.Point(chart_left + 140, chart_bottom + 12), "- - - Target: 180 mg/dL", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+        page.insert_text(fitz.Point(chart_left + 135, chart_bottom + 12), "- - - Target: 70-180 mg/dL", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
 
-        # Colonna NOTE a destra (nessuna sovrapposizione con chart_right=318)
-        note_y = start_y + 30.0
-        if not hyper_readings:
+        # Colonna NOTE a destra (iperglicemici sopra, ipoglicemici sotto — zero sovrapposizioni)
+        cur_note_y = start_y + notes_top_offset
+        if not hyper_readings and not hypo_readings:
             page.insert_text(
-                fitz.Point(notes_x, note_y),
+                fitz.Point(notes_x, cur_note_y),
                 "• Tutti i valori registrati nel periodo",
                 fontsize=8.5,
                 fontname="helv",
                 color=COLOR_TEXT_MUTED,
             )
+            cur_note_y += line_h
             page.insert_text(
-                fitz.Point(notes_x + 8, note_y + 11),
-                "rientrano nel target (<= 180 mg/dL).",
+                fitz.Point(notes_x + 8, cur_note_y),
+                "rientrano nel target (70-180 mg/dL).",
                 fontsize=8.5,
                 fontname="helv",
                 color=COLOR_TEXT_MUTED,
             )
+            cur_note_y += line_h
         else:
-            hyper_readings.sort(key=lambda t: t[0], reverse=True)
-            for idx, (dt, val) in enumerate(hyper_readings[:10]):
-                dt_lbl = dt.strftime("%d/%m")
-                val_int = round(val)
-                line = f"• Giorno {dt_lbl} valore glicemia {val_int} (alto)"
-                is_crit = val > 220
-                c = COLOR_TEXT_ALERT if is_crit else COLOR_TEXT_MAIN
-                page.insert_text(fitz.Point(notes_x, note_y + idx * 11.5), line, fontsize=8, fontname="helv", color=c)
-            if len(hyper_readings) > 10:
-                more = len(hyper_readings) - 10
+            if hyper_readings:
                 page.insert_text(
-                    fitz.Point(notes_x, note_y + 10 * 11.5 + 4),
-                    f"...e altri {more} episodi sopra soglia",
-                    fontsize=7.5,
-                    fontname="helv",
-                    color=COLOR_TEXT_MUTED,
+                    fitz.Point(notes_x, cur_note_y),
+                    "Episodi iperglicemici (> 180 mg/dL):",
+                    fontsize=8.2,
+                    fontname="hebo",
+                    color=COLOR_PRIMARY,
                 )
+                cur_note_y += subheader_h
+                for dt, val in hyper_readings[:max_notes_per_group]:
+                    dt_lbl = dt.strftime("%d/%m")
+                    val_int = round(val)
+                    line = f"• Giorno {dt_lbl} glicemia {val_int} mg/dL (alta)"
+                    is_crit = val > 220
+                    c = COLOR_TEXT_ALERT if is_crit else COLOR_TEXT_MAIN
+                    page.insert_text(fitz.Point(notes_x, cur_note_y), line, fontsize=8, fontname="helv", color=c)
+                    cur_note_y += line_h
+                if len(hyper_readings) > max_notes_per_group:
+                    more = len(hyper_readings) - max_notes_per_group
+                    page.insert_text(
+                        fitz.Point(notes_x, cur_note_y),
+                        f"...e altri {more} episodi sopra soglia",
+                        fontsize=7.5,
+                        fontname="helv",
+                        color=COLOR_TEXT_MUTED,
+                    )
+                    cur_note_y += line_h
 
-        self.y = max(chart_bottom + 22.0, note_y + min(len(hyper_readings), 10) * 11.5 + 16.0)
+            if hyper_readings and hypo_readings:
+                cur_note_y += block_gap
+
+            if hypo_readings:
+                page.insert_text(
+                    fitz.Point(notes_x, cur_note_y),
+                    "Episodi ipoglicemici (< 70 mg/dL):",
+                    fontsize=8.2,
+                    fontname="hebo",
+                    color=COLOR_TEXT_ALERT,
+                )
+                cur_note_y += subheader_h
+                for dt, val in hypo_readings[:max_notes_per_group]:
+                    dt_lbl = dt.strftime("%d/%m")
+                    val_int = round(val)
+                    is_severe = val < 54
+                    severity_lbl = "ipo severa" if is_severe else "bassa"
+                    line = f"• Giorno {dt_lbl} glicemia {val_int} mg/dL ({severity_lbl})"
+                    font_name = "hebo" if is_severe else "helv"
+                    page.insert_text(
+                        fitz.Point(notes_x, cur_note_y),
+                        line,
+                        fontsize=8,
+                        fontname=font_name,
+                        color=COLOR_TEXT_ALERT,
+                    )
+                    cur_note_y += line_h
+                if len(hypo_readings) > max_notes_per_group:
+                    more = len(hypo_readings) - max_notes_per_group
+                    page.insert_text(
+                        fitz.Point(notes_x, cur_note_y),
+                        f"...e altri {more} episodi sotto soglia",
+                        fontsize=7.5,
+                        fontname="helv",
+                        color=COLOR_TEXT_MUTED,
+                    )
+                    cur_note_y += line_h
+
+        self.y = max(chart_bottom + 24.0, cur_note_y + 12.0)
 
     # -----------------------------------------------------------------------
     # 3. Sezione PRESSIONE (Grafico Sistolica/Diastolica + Colonna NOTE)
@@ -445,7 +538,7 @@ class PdfReportBuilder:
 
         parsed_readings.sort(key=lambda t: t[0])
 
-        self.ensure_space(185.0)
+        self.ensure_space(198.0)
         page = self.current_page
         start_y = self.y
 
@@ -455,7 +548,7 @@ class PdfReportBuilder:
         chart_right = chart_left + chart_w  # 318.0
         notes_x = 345.0  # 27 pt di distacco da chart_right per evitare collisioni
         chart_h = 130.0
-        chart_top = start_y + 22.0
+        chart_top = start_y + 34.0
         chart_bottom = chart_top + chart_h
 
         page.insert_text(fitz.Point(MARGIN_LEFT, start_y + 12), "PRESSIONE ARTERIOSA (mmHg)", fontsize=12, fontname="hebo", color=COLOR_TEXT_MAIN)
@@ -503,10 +596,10 @@ class PdfReportBuilder:
         avg_s = round(sum(all_sys) / len(all_sys)) if all_sys else 0
         avg_d = round(sum(all_dia) / len(all_dia)) if all_dia else 0
         kpi_str = f"Media periodo: {avg_s}/{avg_d} mmHg  ·  Totale misurazioni: {len(all_sys)}"
-        page.insert_text(fitz.Point(MARGIN_LEFT, chart_top - 4), kpi_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
+        page.insert_text(fitz.Point(MARGIN_LEFT, chart_top - 6), kpi_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
 
-        min_y_val = 50.0
-        max_y_val = 190.0
+        min_y_val = min(50.0, max(20.0, math.floor((min(all_dia) - 10.0) / 10.0) * 10.0))
+        max_y_val = max(190.0, max(all_sys) + 15.0)
 
         def to_y(v: float) -> float:
             ratio = (v - min_y_val) / (max_y_val - min_y_val)
@@ -519,13 +612,17 @@ class PdfReportBuilder:
         # Linee guida 140 (alta) e 90 (limite)
         y140 = to_y(140.0)
         y90 = to_y(90.0)
-        shape.draw_line(fitz.Point(chart_left, y140), fitz.Point(chart_right, y140))
-        shape.draw_line(fitz.Point(chart_left, y90), fitz.Point(chart_right, y90))
+        if chart_top < y140 < chart_bottom - 2.0:
+            shape.draw_line(fitz.Point(chart_left, y140), fitz.Point(chart_right, y140))
+        if chart_top < y90 < chart_bottom - 2.0:
+            shape.draw_line(fitz.Point(chart_left, y90), fitz.Point(chart_right, y90))
         shape.finish(color=COLOR_BORDER, width=0.6, dashes="[2 2] 0")
         shape.commit()
 
-        page.insert_text(fitz.Point(MARGIN_LEFT, y140 + 3), "140", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
-        page.insert_text(fitz.Point(MARGIN_LEFT, y90 + 3), "90", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+        if chart_top < y140 < chart_bottom - 2.0:
+            page.insert_text(fitz.Point(MARGIN_LEFT, y140 + 3), "140", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+        if chart_top < y90 < chart_bottom - 2.0 and (y90 - y140) >= 11.0:
+            page.insert_text(fitz.Point(MARGIN_LEFT, y90 + 3), "90", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
 
         # Disegno curve
         pts_s: list[fitz.Point] = []
@@ -544,14 +641,14 @@ class PdfReportBuilder:
             s_d_line = page.new_shape()
             for idx in range(len(pts_d) - 1):
                 s_d_line.draw_line(pts_d[idx], pts_d[idx + 1])
-            s_d_line.finish(color=COLOR_SECONDARY, width=1.5)
+            s_d_line.finish(color=COLOR_SECONDARY, width=1.5, closePath=False)
             s_d_line.commit()
 
         if len(pts_s) >= 2:
             s_s_line = page.new_shape()
             for idx in range(len(pts_s) - 1):
                 s_s_line.draw_line(pts_s[idx], pts_s[idx + 1])
-            s_s_line.finish(color=COLOR_TEXT_MAIN, width=2.0)
+            s_s_line.finish(color=COLOR_TEXT_MAIN, width=2.0, closePath=False)
             s_s_line.commit()
 
         s_dots = page.new_shape()
@@ -567,22 +664,26 @@ class PdfReportBuilder:
         s_dots2.commit()
 
         page.insert_text(fitz.Point(chart_left, chart_bottom + 12), "• Linea nera: Sistolica media", fontsize=7.5, fontname="hebo", color=COLOR_TEXT_MAIN)
-        page.insert_text(fitz.Point(chart_left + 125, chart_bottom + 12), "• Linea blu: Diastolica media", fontsize=7.5, fontname="hebo", color=COLOR_SECONDARY)
+        page.insert_text(fitz.Point(chart_left + 135, chart_bottom + 12), "• Linea blu: Diastolica media", fontsize=7.5, fontname="hebo", color=COLOR_SECONDARY)
 
         # Colonna NOTE a destra (nessuna sovrapposizione con chart_right=318)
-        note_y = start_y + 30.0
+        cur_note_y = start_y + 32.0
         if not out_of_range_notes:
-            page.insert_text(fitz.Point(notes_x, note_y), "• Tutte le misurazioni rientrano nei", fontsize=8.5, fontname="helv", color=COLOR_TEXT_MUTED)
-            page.insert_text(fitz.Point(notes_x + 8, note_y + 11), "limiti target abituali (<140/90 mmHg).", fontsize=8.5, fontname="helv", color=COLOR_TEXT_MUTED)
+            page.insert_text(fitz.Point(notes_x, cur_note_y), "• Tutte le misurazioni rientrano nei", fontsize=8.5, fontname="helv", color=COLOR_TEXT_MUTED)
+            cur_note_y += 12.0
+            page.insert_text(fitz.Point(notes_x + 8, cur_note_y), "limiti target abituali (<140/90 mmHg).", fontsize=8.5, fontname="helv", color=COLOR_TEXT_MUTED)
+            cur_note_y += 12.0
         else:
             out_of_range_notes.sort(key=lambda t: t[0], reverse=True)
-            for idx, (_, n_str) in enumerate(out_of_range_notes[:10]):
-                page.insert_text(fitz.Point(notes_x, note_y + idx * 11.5), n_str[:46], fontsize=8, fontname="helv", color=COLOR_TEXT_MAIN)
+            for _, n_str in out_of_range_notes[:10]:
+                page.insert_text(fitz.Point(notes_x, cur_note_y), n_str[:46], fontsize=8, fontname="helv", color=COLOR_TEXT_MAIN)
+                cur_note_y += 12.0
             if len(out_of_range_notes) > 10:
                 more = len(out_of_range_notes) - 10
-                page.insert_text(fitz.Point(notes_x, note_y + 10 * 11.5 + 4), f"...e altri {more} valori sopra soglia", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+                page.insert_text(fitz.Point(notes_x, cur_note_y + 2), f"...e altri {more} valori fuori soglia", fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+                cur_note_y += 14.0
 
-        self.y = max(chart_bottom + 22.0, note_y + min(len(out_of_range_notes), 10) * 11.5 + 16.0)
+        self.y = max(chart_bottom + 24.0, cur_note_y + 12.0)
 
     # -----------------------------------------------------------------------
     # 4. Sezione PASTI REGISTRATI (Pagina 2 Prototipo)
@@ -615,8 +716,8 @@ class PdfReportBuilder:
 
         page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 12), "PASTI REGISTRATI - Kcal contate per giorno", fontsize=11.5, fontname="hebo", color=COLOR_TEXT_MAIN)
         sub_str = f"Giorni monitorati: {len(days_sorted)}  ·  Media giornaliera: {avg_daily_kcal} kcal  ·  (In rosso: apporto calorico/glucidico elevato)"
-        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 24), sub_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
-        self.y += 32.0
+        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 27), sub_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
+        self.y += 40.0
 
         # Elenco verticale singolo (una sotto l'altra, senza bordo nero)
         for day_key in days_sorted:
@@ -663,8 +764,8 @@ class PdfReportBuilder:
         sub_str = f"Totale minuti: {total_mins} min (Media: {avg_mins_week} min/settimana)"
         if total_steps > 0:
             sub_str += f"  ·  Passi registrati (camminata): {total_steps:,}".replace(",", ".")
-        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 24), sub_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
-        self.y += 32.0
+        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 27), sub_str, fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
+        self.y += 40.0
 
         # Ordine cronologico: dalla prima data all'ultima (ascending)
         acts_sorted = sorted(activities, key=lambda a: _safe_str(a.get("activity_at")))
@@ -721,11 +822,11 @@ class PdfReportBuilder:
             if not prof_has_data:
                 continue
 
-            self.ensure_space(32.0 + len(params) * 26.0)
+            self.ensure_space(34.0 + len(params) * 28.0)
             page = self.current_page
 
             page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 12), prof_title, fontsize=11, fontname="hebo", color=COLOR_PRIMARY)
-            self.y += 18.0
+            self.y += 20.0
 
             # Posizioni colonne: nome parametro a sinistra e 3 rilevazioni storiche
             col_param_x = MARGIN_LEFT
@@ -748,11 +849,11 @@ class PdfReportBuilder:
                         val_str, dt_str = records[col_idx]
                         date_fmt = _format_date(dt_str)
                         page.insert_text(fitz.Point(target_x, row_y), f"{val_str} {default_unit}", fontsize=9, fontname="hebo", color=COLOR_TEXT_MAIN)
-                        page.insert_text(fitz.Point(target_x, row_y + 11), date_fmt, fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
+                        page.insert_text(fitz.Point(target_x, row_y + 12), date_fmt, fontsize=7.5, fontname="helv", color=COLOR_TEXT_MUTED)
                     else:
                         page.insert_text(fitz.Point(target_x, row_y), "—", fontsize=9, fontname="helv", color=COLOR_TEXT_MUTED)
 
-                self.y += 25.0
+                self.y += 27.0
 
             self.y += 8.0
 
@@ -767,8 +868,8 @@ class PdfReportBuilder:
         page = self.current_page
 
         page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 12), "ULTIMI REFERTI CLINICI PER TIPOLOGIA DI VISITA", fontsize=11.5, fontname="hebo", color=COLOR_TEXT_MAIN)
-        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 24), "Sintesi dei documenti clinici e visite specialistiche archiviate", fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
-        self.y += 30.0
+        page.insert_text(fitz.Point(MARGIN_LEFT, self.y + 27), "Sintesi dei documenti clinici e visite specialistiche archiviate", fontsize=8, fontname="helv", color=COLOR_TEXT_MUTED)
+        self.y += 35.0
 
         # Raggruppa per report_type (ordine clinico)
         ordered_types = [

@@ -10,6 +10,8 @@ MAX_MESSAGES = 30  # coerente con il FE
 MAX_CONTENT_CHARS = 4000
 MAX_TOTAL_CHARS = 16000  # minaccia: denial of wallet (token in ingresso) e cronologia finta enorme
 
+ChatInputMode = Literal["text", "voice"]
+
 
 def _normalize(v):
     """Normalizza il testo (NFC), toglie caratteri di controllo e invisibili, poi strip.
@@ -77,6 +79,7 @@ class ChatRequest(BaseModel):
         Field(default=None, max_length=MAX_CONTENT_CHARS),
     ] = None
     attachment: ChatAttachmentIn | None = None
+    input_mode: ChatInputMode = "text"
 
     # Supporto legacy con cronologia inviata dal client (transizione zero-downtime)
     messages: list[ChatMessageIn] | None = Field(default=None, max_length=MAX_MESSAGES)
@@ -150,6 +153,7 @@ class ChatMessageOut(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     created_at: datetime
+    input_mode: ChatInputMode | None = None
     attachment_info: AttachmentInfoOut | None = None
     proposed_entries: list[ProposedEntry] = Field(default_factory=list)
     is_emergency: bool = False

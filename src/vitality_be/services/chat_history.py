@@ -143,6 +143,7 @@ async def save_chat_turn(
     session_id: int,
     user_content: str,
     assistant_content: str,
+    input_mode: str = "text",
     attachment_meta: dict[str, Any] | None = None,
     rag_chunks: list[dict[str, Any]] | None = None,
     proposed_entries: list[dict[str, Any]] | None = None,
@@ -158,6 +159,7 @@ async def save_chat_turn(
     """
     scrubbed_user = scrub_for_db_storage(user_content)
     scrubbed_reply = scrub_for_db_storage(assistant_content)
+    normalized_input_mode = "voice" if str(input_mode).strip().lower() == "voice" else "text"
 
     user_rag_ctx = {"attachment": attachment_meta} if attachment_meta else None
     asst_rag_ctx: dict[str, Any] = {}
@@ -177,6 +179,8 @@ async def save_chat_turn(
         "role": "user",
         "content": scrubbed_user,
         "rag_context": user_rag_ctx,
+        "tokens_used": None,
+        "input_mode": normalized_input_mode,
     }
     payload_asst = {
         "session_id": session_id,
@@ -184,6 +188,7 @@ async def save_chat_turn(
         "content": scrubbed_reply,
         "rag_context": asst_rag_ctx if asst_rag_ctx else None,
         "tokens_used": tokens_used,
+        "input_mode": None,
     }
 
     def _persist():
@@ -244,7 +249,7 @@ async def get_session_with_messages(
 
         m_resp = (
             user_db.table("chat_message")
-            .select("id, session_id, role, content, rag_context, created_at")
+            .select("id, session_id, role, content, rag_context, input_mode, created_at")
             .eq("session_id", session_id)
             .order("created_at", desc=True)
             .order("id", desc=True)
@@ -291,6 +296,11 @@ async def get_session_with_messages(
                 months = months_raw if isinstance(months_raw, int) and months_raw in (2, 3, 4) else 3
                 sugg_action = {"type": "export_pdf_summary", "months": months}
 
+        raw_mode = r.get("input_mode")
+        resolved_mode = (
+            raw_mode if r.get("role") == "user" and raw_mode in ("text", "voice") else None
+        )
+
         cleaned_messages.append(
             {
                 "id": r.get("id"),
@@ -298,6 +308,7 @@ async def get_session_with_messages(
                 "role": r.get("role"),
                 "content": r.get("content"),
                 "created_at": r.get("created_at"),
+                "input_mode": resolved_mode,
                 "attachment_info": att_info,
                 "proposed_entries": props,
                 "is_emergency": is_emer,

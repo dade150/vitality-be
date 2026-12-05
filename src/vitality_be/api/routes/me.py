@@ -152,7 +152,7 @@ async def export_my_personal_data(
     messages_rows = await _safe_select(
         user_db,
         "chat_message",
-        "id, session_id, role, content, created_at",
+        "id, session_id, role, content, input_mode, created_at",
     )
     logs_rows = await _safe_select(
         user_db,

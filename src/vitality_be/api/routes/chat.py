@@ -141,7 +141,13 @@ async def chat(
         history_for_llm = [ChatMessage("user", m.content) for m in body.messages[:-1] if m.role == "user"]
 
     user_text = body.message or ""
-    logger.info("chat user={} session={} history_turns={}", user.id, session_id, len(history_for_llm))
+    logger.info(
+        "chat user={} session={} input_mode={} history_turns={}",
+        user.id,
+        session_id,
+        body.input_mode,
+        len(history_for_llm),
+    )
 
     # 3. Esecuzione pipeline LLM Dual-RAG
     try:
@@ -182,6 +188,7 @@ async def chat(
             session_id=session_id,
             user_content=user_text,
             assistant_content=pipeline_res.reply,
+            input_mode=body.input_mode,
             attachment_meta=attachment_meta,
             rag_chunks=pipeline_res.rag_chunks,
             proposed_entries=proposals_dicts,
@@ -353,6 +360,7 @@ async def chat_stream(
                             session_id=session_id,
                             user_content=user_text,
                             assistant_content=pipeline_res.reply,
+                            input_mode=body.input_mode,
                             attachment_meta=attachment_meta,
                             rag_chunks=pipeline_res.rag_chunks,
                             proposed_entries=proposals_dicts,
