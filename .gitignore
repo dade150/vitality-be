@@ -50,3 +50,7 @@ build/
 docs/
 extracted/
 curated/
+
+# Tooling locale
+.antigravity/
+.aiexclude
